@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Spectrogram">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<title>FFT vs Time</title>
+<style>
+  :root { --blue: #00558c; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-user-select: none; user-select: none; touch-action: manipulation; }
+  #app { position: fixed; inset: 0;
+    padding: max(6px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right))
+             max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+    display: flex; flex-direction: column; }
+  #card { flex: 1; display: flex; flex-direction: column; background: #fff; border-radius: 10px; overflow: hidden; }
+  header { height: 52px; flex: none; background: var(--blue); color: #fff;
+    display: flex; align-items: center; justify-content: space-between; padding: 0 10px; }
+  header h1 { font-size: 22px; font-weight: 400; margin: 0; letter-spacing: .3px; }
+  .grp { display: flex; gap: 6px; width: 120px; }
+  .grp.right { justify-content: flex-end; }
+  button.icon { background: none; border: 0; padding: 6px; width: 44px; height: 44px; color: #fff; cursor: pointer; }
+  button.icon svg { width: 30px; height: 30px; display: block; margin: auto; }
+  button.icon:disabled { opacity: .35; }
+  #plotWrap { flex: 1; position: relative; }
+  #plot { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #hint { position: absolute; color: #9fb7c9; font-size: 16px; text-align: center; pointer-events: none;
+    left: 0; right: 0; top: 50%; transform: translateY(-50%); }
+  #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: rgba(0,0,0,.8);
+    color: #fff; padding: 8px 16px; border-radius: 18px; font-size: 14px; opacity: 0; transition: opacity .25s; pointer-events: none; }
+  #toast.show { opacity: 1; }
+  #rotate { position: fixed; inset: 0; background: #000; color: #fff; display: none;
+    align-items: center; justify-content: center; text-align: center; font-size: 18px; padding: 30px; z-index: 10; }
+  @media (orientation: portrait) { #rotate { display: flex; } }
+  #settings { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: none; align-items: center; justify-content: center; z-index: 5; }
+  #settings.open { display: flex; }
+  #settings .panel { background: #fff; border-radius: 10px; width: min(460px, 92vw); max-height: 92vh; overflow: auto; }
+  #settings .panel h2 { margin: 0; background: var(--blue); color: #fff; font-size: 18px; font-weight: 400; padding: 10px 14px; }
+  #settings .body { padding: 10px 14px; color: #123; font-size: 15px; }
+  #settings label { display: flex; justify-content: space-between; align-items: center; margin: 8px 0; gap: 10px; }
+  #settings input[type=number] { width: 90px; font-size: 15px; padding: 4px; }
+  #settings .note { font-size: 12.5px; color: #456; margin: 8px 0; line-height: 1.35; }
+  #settings .btns { display: flex; justify-content: flex-end; gap: 8px; padding: 0 14px 12px; }
+  #settings .btns button { font-size: 15px; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--blue); background: #fff; color: var(--blue); }
+  #settings .btns button.primary { background: var(--blue); color: #fff; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="card">
+    <header>
+      <div class="grp">
+        <button class="icon" id="btnRun" title="Start / pause" aria-label="Start or pause">
+          <svg id="icoPlay" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+          <svg id="icoPause" viewBox="0 0 24 24" fill="currentColor" style="display:none"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+        </button>
+      </div>
+      <h1>FFT vs Time</h1>
+      <div class="grp right">
+        <button class="icon" id="btnSnap" title="Snapshot (PNG)" aria-label="Snapshot">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5"/><rect x="7" y="7" width="10" height="10"/></svg>
+        </button>
+        <button class="icon" id="btnSet" title="Settings" aria-label="Settings">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M22.7 19l-9.1-9.1c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z"/></svg>
+        </button>
+      </div>
+    </header>
+    <div id="plotWrap">
+      <canvas id="plot"></canvas>
+      <div id="hint">Tap ▶ to start the microphone</div>
+    </div>
+  </div>
+</div>
+
+<div id="settings">
+  <div class="panel">
+    <h2>Settings</h2>
+    <div class="body">
+      <label>Colour scale minimum [dB(A)] <input type="number" id="sMin" step="1"></label>
+      <label>Colour scale maximum [dB(A)] <input type="number" id="sMax" step="1"></label>
+      <label>Level offset [dB] <input type="number" id="sOff" step="1"></label>
+      <label>A-weighting <input type="checkbox" id="sAw"></label>
+      <div class="note">Levels are relative (not calibrated). Keep the same settings, the same phone and the same
+        phone position for snapshots you compare (e.g. 0 and 15 000 rotations).</div>
+      <div class="note" id="sInfo"></div>
+    </div>
+    <div class="btns">
+      <button id="sReset">Defaults</button>
+      <button id="sClose" class="primary">Close</button>
+    </div>
+  </div>
+</div>
+
+<div id="rotate">Turn your phone to landscape</div>
+<div id="toast"></div>
+
+<script>
+'use strict';
+// ---------------- constants ----------------
+const N = 4096;              // FFT length
+const COLS = 600;            // time columns per screen
+const SPAN_S = 30;           // seconds per screen
+const F_MIN = 20, F_MAX = 20000;
+const DEFAULTS = { min: 20, max: 60, off: 115, aw: true };
+const COMMA = v => v.replace('.', ',');
+
+// ---------------- settings ----------------
+let S = Object.assign({}, DEFAULTS);
+try { Object.assign(S, JSON.parse(localStorage.getItem('spectroSettings') || '{}')); } catch (e) {}
+function saveSettings() { try { localStorage.setItem('spectroSettings', JSON.stringify(S)); } catch (e) {} }
+
+// ---------------- colour map (black → blue → cyan → green → yellow → red) ----------------
+const STOPS = [[0,0,0,0],[.12,0,0,128],[.27,0,0,255],[.42,0,255,255],[.6,0,255,0],[.78,255,255,0],[.88,255,140,0],[1,255,0,0]];
+const LUT = new Uint8ClampedArray(256 * 3);
+for (let i = 0; i < 256; i++) {
+  const t = i / 255; let j = 0;
+  while (j < STOPS.length - 2 && t > STOPS[j + 1][0]) j++;
+  const a = STOPS[j], b = STOPS[j + 1], u = (t - a[0]) / (b[0] - a[0]);
+  for (let c = 0; c < 3; c++) LUT[i * 3 + c] = Math.round(a[c + 1] + u * (b[c + 1] - a[c + 1]));
+}
+
+// ---------------- FFT (radix-2, in place) ----------------
+const rev = new Uint32Array(N), cosT = new Float64Array(N / 2), sinT = new Float64Array(N / 2);
+(function () {
+  const bits = Math.log2(N);
+  for (let i = 0; i < N; i++) { let r = 0; for (let b = 0; b < bits; b++) r |= ((i >> b) & 1) << (bits - 1 - b); rev[i] = r; }
+  for (let i = 0; i < N / 2; i++) { cosT[i] = Math.cos(2 * Math.PI * i / N); sinT[i] = -Math.sin(2 * Math.PI * i / N); }
+})();
+function fft(re, im) {
+  for (let i = 0; i < N; i++) { const j = rev[i]; if (j > i) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+  for (let size = 2; size <= N; size <<= 1) {
+    const half = size >> 1, step = N / size;
+    for (let s = 0; s < N; s += size) for (let k = 0; k < half; k++) {
+      const c = cosT[k * step], sn = sinT[k * step], a = s + k, b = a + half;
+      const tr = re[b] * c - im[b] * sn, ti = re[b] * sn + im[b] * c;
+      re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+    }
+  }
+}
+const win = new Float64Array(N); let winSum = 0;
+for (let i = 0; i < N; i++) { win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (N - 1)); winSum += win[i]; }
+function aWeight(f) {
+  const f2 = f * f;
+  const ra = (12194 ** 2 * f2 * f2) / ((f2 + 20.6 ** 2) * Math.sqrt((f2 + 107.7 ** 2) * (f2 + 737.9 ** 2)) * (f2 + 12194 ** 2));
+  return 20 * Math.log10(ra) + 2.0;
+}
+
+// ---------------- state ----------------
+let ctxA = null, stream = null, node = null, running = false, sampleRate = 48000;
+let hop = 2400, kMax = 1707, binHz = sampleRate / N, AW = null;
+const ring = new Float32Array(N); let wpos = 0, sinceHop = 0;
+const re = new Float64Array(N), im = new Float64Array(N);
+const history = [];          // columns of dBFS per bin (unweighted)
+let wakeLock = null;
+
+// ---------------- canvas / layout ----------------
+const plot = document.getElementById('plot'), pctx = plot.getContext('2d');
+const buffer = document.createElement('canvas'), bctx = buffer.getContext('2d');
+let dpr = 1, L = null, rowBins = null, dirty = true;
+
+function layout() {
+  const r = plot.getBoundingClientRect();
+  dpr = Math.min(window.devicePixelRatio || 1, 3);
+  plot.width = Math.max(1, Math.round(r.width * dpr)); plot.height = Math.max(1, Math.round(r.height * dpr));
+  const W = r.width, H = r.height;
+  // css-pixel layout: colour bar | labels | spectrogram | ticks+labels | kHz
+  L = { W, H, cbX: 6, cbW: 26, top: 12, bottom: H - 12 };
+  L.spX = L.cbX + L.cbW + 46; L.spR = W - 84; L.spW = L.spR - L.spX; L.spH = L.bottom - L.top;
+  const hPx = Math.max(1, Math.round(L.spH * dpr));
+  buffer.width = COLS; buffer.height = hPx;
+  buildRowBins(hPx);
+  redrawAll();
+}
+function buildRowBins(h) {
+  rowBins = new Int32Array(h * 2);
+  for (let y = 0; y < h; y++) {
+    const fTop = F_MAX - (F_MAX - F_MIN) * (y / h), fBot = F_MAX - (F_MAX - F_MIN) * ((y + 1) / h);
+    let b0 = Math.round(fBot / binHz), b1 = Math.round(fTop / binHz);
+    b0 = Math.max(1, Math.min(kMax, b0)); b1 = Math.max(b0, Math.min(kMax, b1));
+    rowBins[2 * y] = b0; rowBins[2 * y + 1] = b1;
+  }
+}
+function drawFrame(g, ox, oy) {   // static axes, colour bar and labels (css px, already scaled)
+  g.save(); g.translate(ox, oy);
+  g.fillStyle = '#fff'; g.fillRect(0, 0, L.W, L.H);
+  const grad = g.createLinearGradient(0, L.bottom, 0, L.top);
+  for (let i = 0; i <= 20; i++) { const t = i / 20, k = Math.round(t * 255) * 3; grad.addColorStop(t, `rgb(${LUT[k]},${LUT[k+1]},${LUT[k+2]})`); }
+  g.fillStyle = grad; g.fillRect(L.cbX, L.top, L.cbW, L.spH);
+  g.fillStyle = '#00558c'; g.font = '13px -apple-system, Roboto, Helvetica, Arial, sans-serif';
+  g.textBaseline = 'middle'; g.textAlign = 'left';
+  for (let i = 0; i <= 8; i++) {
+    const v = S.min + (S.max - S.min) * i / 8, y = L.bottom - L.spH * i / 8;
+    g.fillText(COMMA(v.toFixed(1)), L.cbX + L.cbW + 4, y);
+  }
+  g.save(); g.translate(L.cbX + L.cbW / 2, L.top + L.spH / 2); g.rotate(-Math.PI / 2);
+  g.textAlign = 'center'; g.fillStyle = 'rgba(0,85,140,.9)'; g.font = '14px -apple-system, Roboto, Helvetica, Arial, sans-serif';
+  g.fillText(S.aw ? 'dB(A)' : 'dB', 0, 0); g.restore();
+  g.strokeStyle = '#00558c'; g.lineWidth = 2;
+  for (let i = 0; i <= 8; i++) {
+    const f = F_MIN + (F_MAX - F_MIN) * i / 8, y = L.bottom - L.spH * i / 8;
+    g.beginPath(); g.moveTo(L.spR, y); g.lineTo(L.spR + 8, y); g.stroke();
+    g.fillText(COMMA((f / 1000).toFixed(2)), L.spR + 12, y);
+  }
+  g.save(); g.translate(L.W - 10, L.top + L.spH / 2); g.rotate(Math.PI / 2);
+  g.textAlign = 'center'; g.font = '15px -apple-system, Roboto, Helvetica, Arial, sans-serif'; g.fillText('kHz', 0, 0); g.restore();
+  g.fillStyle = '#000'; g.fillRect(L.spX, L.top, L.spW, L.spH);
+  g.restore();
+}
+function colourColumn(col) {
+  const h = buffer.height, img = bctx.createImageData(1, h), d = img.data;
+  const span = S.max - S.min, off = S.off;
+  for (let y = 0; y < h; y++) {
+    let m = -1e9; const b0 = rowBins[2 * y], b1 = rowBins[2 * y + 1];
+    for (let b = b0; b <= b1; b++) { const v = col[b] + (S.aw ? AW[b] : 0); if (v > m) m = v; }
+    let t = (m + off - S.min) / span; t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const k = Math.round(t * 255) * 3, p = y * 4;
+    d[p] = LUT[k]; d[p + 1] = LUT[k + 1]; d[p + 2] = LUT[k + 2]; d[p + 3] = 255;
+  }
+  return img;
+}
+function redrawAll() {
+  bctx.fillStyle = '#000'; bctx.fillRect(0, 0, buffer.width, buffer.height);
+  const start = COLS - history.length;
+  if (AW) history.forEach((c, i) => bctx.putImageData(colourColumn(c), start + i, 0));
+  pctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  drawFrame(pctx, 0, 0);
+  dirty = true;
+}
+function pushColumn(col) {
+  history.push(col); if (history.length > COLS) history.shift();
+  bctx.drawImage(buffer, -1, 0);
+  bctx.putImageData(colourColumn(col), COLS - 1, 0);
+  dirty = true;
+}
+function render() {
+  if (dirty && L) {
+    pctx.setTransform(1, 0, 0, 1, 0, 0); pctx.imageSmoothingEnabled = false;
+    pctx.drawImage(buffer, 0, 0, buffer.width, buffer.height,
+      Math.round(L.spX * dpr), Math.round(L.top * dpr), Math.round(L.spW * dpr), Math.round(L.spH * dpr));
+    dirty = false;
+  }
+  requestAnimationFrame(render);
+}
+
+// ---------------- audio ----------------
+function onSamples(x) {
+  for (let i = 0; i < x.length; i++) {
+    ring[wpos] = x[i]; wpos = (wpos + 1) & (N - 1);
+    if (++sinceHop >= hop) { sinceHop -= hop; computeColumn(); }
+  }
+}
+function computeColumn() {
+  for (let i = 0; i < N; i++) { re[i] = ring[(wpos + i) & (N - 1)] * win[i]; im[i] = 0; }
+  fft(re, im);
+  const col = new Float32Array(kMax + 1), scale = 2 / winSum;
+  for (let k = 0; k <= kMax; k++) col[k] = 20 * Math.log10(Math.hypot(re[k], im[k]) * scale + 1e-12);
+  pushColumn(col);
+}
+const WORKLET = `class Tap extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(1024);this.n=0}
+process(i){const c=i[0]&&i[0][0];if(c){for(let k=0;k<c.length;k++){this.b[this.n++]=c[k];if(this.n===1024){this.port.postMessage(this.b.slice(0));this.n=0}}}return true}}
+registerProcessor('tap',Tap);`;
+
+async function start() {
+  if (!ctxA) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('Microphone needs an https page'); return; }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: {
+        echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+    } catch (e) { toast('No microphone access: ' + e.name); return; }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    ctxA = new AC({ latencyHint: 'interactive' });
+    sampleRate = ctxA.sampleRate; binHz = sampleRate / N;
+    hop = Math.round(sampleRate * SPAN_S / COLS);
+    kMax = Math.min(N / 2, Math.ceil(F_MAX / binHz) + 1);
+    AW = new Float32Array(kMax + 1); for (let k = 0; k <= kMax; k++) AW[k] = k === 0 ? -200 : aWeight(k * binHz);
+    const src = ctxA.createMediaStreamSource(stream), mute = ctxA.createGain(); mute.gain.value = 0;
+    if (ctxA.audioWorklet) {
+      const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
+      await ctxA.audioWorklet.addModule(url);
+      node = new AudioWorkletNode(ctxA, 'tap', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit' });
+      node.port.onmessage = e => { if (running) onSamples(e.data); };
+    } else {
+      node = ctxA.createScriptProcessor(2048, 1, 1);
+      node.onaudioprocess = e => { if (running) onSamples(e.inputBuffer.getChannelData(0)); };
+    }
+    src.connect(node); node.connect(mute); mute.connect(ctxA.destination);
+    history.length = 0; layout(); updateInfo();
+  }
+  await ctxA.resume();
+  running = true; setRunUI(); keepAwake();
+}
+function pause() { running = false; setRunUI(); if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; } }
+function setRunUI() {
+  document.getElementById('icoPlay').style.display = running ? 'none' : '';
+  document.getElementById('icoPause').style.display = running ? '' : 'none';
+  document.getElementById('hint').style.display = (running || history.length) ? 'none' : '';
+}
+async function keepAwake() { try { if ('wakeLock' in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => wakeLock = null); } } catch (e) {} }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && running) { if (ctxA) ctxA.resume(); keepAwake(); } });
+
+// ---------------- snapshot ----------------
+function stamp() {
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`;
+}
+function snapshot() {
+  const headH = 52, sc = Math.max(2, dpr);
+  const c = document.createElement('canvas'); c.width = Math.round(L.W * sc); c.height = Math.round((L.H + headH) * sc);
+  const g = c.getContext('2d'); g.scale(sc, sc);
+  g.fillStyle = '#00558c'; g.fillRect(0, 0, L.W, headH);
+  g.fillStyle = '#fff'; g.font = '22px -apple-system, Roboto, Helvetica, Arial, sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('FFT vs Time', L.W / 2, headH / 2);
+  drawFrame(g, 0, headH);
+  g.imageSmoothingEnabled = false;
+  g.drawImage(buffer, 0, 0, buffer.width, buffer.height, L.spX, headH + L.top, L.spW, L.spH);
+  const name = stamp() + '.png';
+  const url = c.toDataURL('image/png');
+  const bin = atob(url.split(',')[1]), arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  const blob = new Blob([arr], { type: 'image/png' });
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (isIOS && navigator.canShare) {
+    const file = new File([blob], name, { type: 'image/png' });
+    if (navigator.canShare({ files: [file] })) {
+      navigator.share({ files: [file], title: name }).then(() => toast('Saved ' + name)).catch(() => {});
+      return;
+    }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast('Saved ' + name);
+}
+
+// ---------------- UI ----------------
+let toastT = 0;
+function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2200); }
+document.getElementById('btnRun').onclick = () => running ? pause() : start();
+document.getElementById('btnSnap').onclick = snapshot;
+const sEl = id => document.getElementById(id);
+function updateInfo() {
+  sEl('sInfo').textContent = ctxA
+    ? `Sample rate ${sampleRate} Hz · FFT ${N} points (Hann) · ${COMMA(binHz.toFixed(1))} Hz per line · ${SPAN_S} s per screen · ${COMMA((1000 * hop / sampleRate).toFixed(1))} ms per column`
+    : 'Start the microphone to see the analysis parameters.';
+}
+function fillSettings() { sEl('sMin').value = S.min; sEl('sMax').value = S.max; sEl('sOff').value = S.off; sEl('sAw').checked = S.aw; updateInfo(); }
+function readSettings() {
+  const mn = parseFloat(sEl('sMin').value), mx = parseFloat(sEl('sMax').value), of = parseFloat(sEl('sOff').value);
+  if (isFinite(mn) && isFinite(mx) && mx > mn) { S.min = mn; S.max = mx; }
+  if (isFinite(of)) S.off = of;
+  S.aw = sEl('sAw').checked; saveSettings(); redrawAll();
+}
+sEl('btnSet').onclick = () => { fillSettings(); sEl('settings').classList.add('open'); };
+sEl('sClose').onclick = () => { readSettings(); sEl('settings').classList.remove('open'); };
+sEl('sReset').onclick = () => { S = Object.assign({}, DEFAULTS); fillSettings(); };
+['sMin', 'sMax', 'sOff', 'sAw'].forEach(id => sEl(id).addEventListener('change', readSettings));
+
+window.addEventListener('resize', () => { clearTimeout(window._rz); window._rz = setTimeout(layout, 120); });
+layout(); setRunUI(); requestAnimationFrame(render);
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
